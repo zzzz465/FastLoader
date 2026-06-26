@@ -35,7 +35,7 @@ namespace FastLoader
 
     internal static class FastLoaderRuntime
     {
-        public const string CacheFormatVersion = "1";
+        public const string CacheFormatVersion = "2";
         public const string FastLoaderVersion = "1.0.1";
 
         private static CacheData loadedCache;
@@ -593,7 +593,8 @@ namespace FastLoader
                     }
 
                     XmlNode resolved = XmlInheritance.GetResolvedNodeFor(node);
-                    XmlNode imported = ImportResolvedNodePreservingOriginalRootName(resolvedDoc, node, resolved);
+                    XmlNode cacheRootSource = ResolveCacheRootSourceNodeForNode(node, asset);
+                    XmlNode imported = ImportResolvedNodePreservingOriginalRootName(resolvedDoc, cacheRootSource, resolved);
                     RemoveRootInheritanceAttributes(imported);
                     root.AppendChild(imported);
 
@@ -656,11 +657,53 @@ namespace FastLoader
             return node.Name + " ParentName=" + parentName + " source=" + source;
         }
 
+        private static XmlNode ResolveCacheRootSourceNodeForNode(XmlNode node, LoadableXmlAsset asset)
+        {
+            XmlNode sourceNode = FindSourceNodeByDefName(node, asset);
+            return sourceNode ?? node;
+        }
+
+        private static XmlNode FindSourceNodeByDefName(XmlNode node, LoadableXmlAsset asset)
+        {
+            if (node == null || asset == null || asset.xmlDoc == null || asset.xmlDoc.DocumentElement == null)
+            {
+                return null;
+            }
+
+            string defName = ChildTextFromNode(node, "defName");
+            if (string.IsNullOrEmpty(defName))
+            {
+                return null;
+            }
+
+            foreach (XmlNode sourceNode in asset.xmlDoc.DocumentElement.ChildNodes)
+            {
+                if (sourceNode.NodeType != XmlNodeType.Element)
+                {
+                    continue;
+                }
+
+                if (string.Equals(ChildTextFromNode(sourceNode, "defName"), defName, StringComparison.Ordinal))
+                {
+                    return sourceNode;
+                }
+            }
+
+            return null;
+        }
+
         private static XmlNode ImportResolvedNodePreservingOriginalRootName(XmlDocument targetDocument, XmlNode originalNode, XmlNode resolvedNode)
         {
-            if (resolvedNode == null || originalNode == null || resolvedNode.NodeType != XmlNodeType.Element || string.Equals(resolvedNode.Name, originalNode.Name, StringComparison.Ordinal))
+            if (resolvedNode == null || originalNode == null || resolvedNode.NodeType != XmlNodeType.Element)
             {
                 return targetDocument.ImportNode(resolvedNode, true);
+            }
+
+            if (string.Equals(resolvedNode.Name, originalNode.Name, StringComparison.Ordinal))
+            {
+                XmlNode importedNode = targetDocument.ImportNode(resolvedNode, true);
+                PreserveRootClassAttribute(importedNode, originalNode, targetDocument);
+                return importedNode;
             }
 
             XmlElement element = targetDocument.CreateElement(originalNode.Name);
@@ -678,7 +721,24 @@ namespace FastLoader
                 element.AppendChild(targetDocument.ImportNode(child, true));
             }
 
+            PreserveRootClassAttribute(element, originalNode, targetDocument);
             return element;
+        }
+
+        private static void PreserveRootClassAttribute(XmlNode targetNode, XmlNode originalNode, XmlDocument targetDocument)
+        {
+            if (targetNode == null || targetNode.Attributes == null || originalNode == null || originalNode.Attributes == null)
+            {
+                return;
+            }
+
+            XmlAttribute originalClass = originalNode.Attributes["Class"];
+            if (originalClass == null || targetNode.Attributes["Class"] != null)
+            {
+                return;
+            }
+
+            targetNode.Attributes.Append((XmlAttribute)targetDocument.ImportNode(originalClass, true));
         }
 
         private static void RemoveRootInheritanceAttributes(XmlNode node)
@@ -844,6 +904,17 @@ namespace FastLoader
 
         private static string ChildText(XmlElement parent, string name)
         {
+            XmlNode node = parent.SelectSingleNode(name);
+            return node != null ? node.InnerText : string.Empty;
+        }
+
+        private static string ChildTextFromNode(XmlNode parent, string name)
+        {
+            if (parent == null)
+            {
+                return string.Empty;
+            }
+
             XmlNode node = parent.SelectSingleNode(name);
             return node != null ? node.InnerText : string.Empty;
         }
